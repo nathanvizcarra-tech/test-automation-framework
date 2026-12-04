@@ -1,0 +1,2 @@
+com.example.automation.core.testng.TestExecutionListener
+com.example.automation.core.test.listener.EventListener

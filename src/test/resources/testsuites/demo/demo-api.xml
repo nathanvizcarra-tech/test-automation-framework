@@ -1,0 +1,16 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd" >
+
+<!-- Demo API suite against https://jsonplaceholder.typicode.com. No browser is started. -->
+<suite name="Demo API" verbose="1">
+    <listeners>
+        <listener class-name="com.example.automation.core.testng.AnnotationTransformer"/>
+    </listeners>
+    <parameter name="profile" value="demo.properties"/>
+    <parameter name="isAPITest" value="true"/>
+    <test name="Demo API - posts">
+        <classes>
+            <class name="com.example.automation.core.test.testcases.demo.api.PostsApiTest"/>
+        </classes>
+    </test>
+</suite>

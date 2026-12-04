@@ -1,0 +1,177 @@
+agent = params.AGENT
+git = params.GIT_BRANCH
+launch = params.RP_LAUNCH
+mobileRunType = params.MOBILE_RUN_TYPE
+mobileRunMode = params.MOBILE_RUN_MODE
+testSuite = params.TEST_SUITE
+profile = params.PROFILE
+
+rpLaunch = launch
+
+rpURL = ""
+rpFile = "report.txt"
+maxRetry = params.RETRY
+threadCount = 1
+
+WINDOWS = 'windows'
+MACOS = 'macos'
+API = 'api'
+
+if (maxRetry == null) {
+    maxRetry = 0
+}
+
+if (agent == null) {
+    agent = WINDOWS
+}
+
+pipeline {
+    agent { label agent }
+
+    tools {
+        maven "maven"
+    }
+
+    stages {
+
+        stage('Environment') {
+            steps {
+                echo 'agent: ' + agent
+                echo 'git: ' + git
+                echo 'launch: ' + launch
+                echo 'mobileRunType: ' + mobileRunType
+                echo 'mobileRunMode: ' + mobileRunMode
+                echo 'testSuite: ' + testSuite
+                echo 'profile: ' + profile
+            }
+        }
+
+        stage('Git') {
+            steps {
+                cleanWs()
+                git branch: "${git}",
+                        credentialsId: '<JENKINS_GIT_CREDENTIALS_ID>',
+                        url: '<YOUR_GIT_REPOSITORY_URL>'
+            }
+        }
+
+        stage("Precondition") {
+            steps {
+                script {
+                    currentBuild.displayName = "$rpLaunch"
+                    mvnParams = "mvn clean test -fae -DsuiteXmlFile=$testSuite " +
+                            "-Drp.launch=$rpLaunch -DmobileRunType=$mobileRunType -DmobileRunMode=$mobileRunMode " +
+                            "-Dmaven.wagon.http.ssl.insecure=true -Dmaven.wagon.http.ssl.allowall=true " +
+                            "-Drp.enable=true -DmaxRetry=$maxRetry -DthreadCount=$threadCount "
+
+                    if (profile != null && !profile.isEmpty()) {
+                        mvnParams = mvnParams + "-Dprofile=$profile " +
+                        "-Drp.attributes=\"mobileRunType:$mobileRunType;mobileRunMode:$mobileRunMode;profile:$profile\""
+                    } else {
+                        mvnParams = mvnParams +
+                        "-Drp.attributes=\"mobileRunType:$mobileRunType;mobileRunMode:$mobileRunMode\""
+                    }
+                }
+            }
+        }
+
+        stage("Run Tests") {
+            steps {
+                script {
+                    if (agent == WINDOWS || agent == API) {
+                        bat "$mvnParams"
+                    } else if (agent == MACOS) {
+                        sh "$mvnParams"
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (agent == WINDOWS || agent == "API") {
+                    rpFile = "${env.WORKSPACE}\\${rpFile}"
+                } else if (agent == MACOS) {
+                    rpFile = "${env.WORKSPACE}/${rpFile}"
+                }
+                rpURL = readFile(rpFile).trim()
+                def rpLink = ""
+                if (rpURL != "") {
+                    rpLink = "(<${rpURL}|Open>)"
+                }
+
+
+                def color = currentBuild.result == "SUCCESS" ? "good" : "warning"
+                def summary = junit testResults: "**/target/surefire-reports/TEST-*.xml"
+                def testResult = "${currentBuild.displayName}_${env.BUILD_NUMBER} ${rpLink}:\n Result: ${currentBuild.result}\n Duration: ${currentBuild.durationString}\n Total: ${summary.totalCount}, Passed: ${summary.passCount}, Failures: ${summary.failCount}, Skipped: ${summary.skipCount}"
+                //slackSend color: "${color}", channel: "#<YOUR_NOTIFICATION_CHANNEL>", message: "${testResult}"
+
+                sendMessageToMSTeam(rpURL)
+            }
+        }
+    }
+}
+
+
+def sendMessageToMSTeam(String rpURL) {
+    if (profile != "staging.properties") {
+
+        def summary = junit testResults: '**/target/surefire-reports/TEST-*.xml'
+
+        // Store the Teams/Slack webhook as a Jenkins secret-text credential and expose it as an env var
+        def webhookUrl = env.TEAMS_WEBHOOK_URL
+
+        def adaptiveCard = """
+            {
+                "type": "MessageCard",
+                "themeColor": "${currentBuild.result == 'SUCCESS' ? '00FF00' : 'FF0000'}",
+                "title": "${currentBuild.displayName}",
+                "text": "${currentBuild.result == 'SUCCESS' ? 'This execution passed all!' : 'There are failures from this execution, please take a look!!!'}",
+                "sections": [
+                    {
+                        "facts": [
+                            {
+                                "name": "Build",
+                                "value": "${currentBuild.displayName}_${env.BUILD_NUMBER} [Open](${rpURL})"
+                            },
+                            {
+                                "name": "Result",
+                                "value": "${currentBuild.result}"
+                            },
+                            {
+                                "name": "Duration",
+                                "value": "${currentBuild.durationString}"
+                            },
+                            {
+                                "name": "Total",
+                                "value": "${summary.totalCount}"
+                            },
+                            {
+                                "name": "Passed",
+                                "value": "${summary.passCount}"
+                            },
+                            {
+                                "name": "Failures",
+                                "value": "${summary.failCount}"
+                            },
+                            {
+                                "name": "Skipped",
+                                "value": "${summary.skipCount}"
+                            }
+                        ]
+                    }
+                ]
+            }
+            """
+
+        def response = httpRequest(
+                httpMode: 'POST',
+                url: webhookUrl,
+                contentType: 'APPLICATION_JSON',
+                requestBody: adaptiveCard
+            )
+            echo "Notification sent to MS Teams with response: ${response}"
+    }
+}

@@ -1,0 +1,203 @@
+agent = params.AGENT
+git = params.GIT_BRANCH
+launch = params.RP_LAUNCH
+testSuite = params.TEST_SUITE
+profile = params.PROFILE
+suiteVariant = params.SUITE_VARIANT
+language = params.LANGUAGE
+rpLaunch = launch
+rpURL = ''
+rpFile = 'report.txt'
+maxRetry = params.RETRY
+threadCount = params.THREAD_COUNT
+isAPITest = params.API_TEST
+
+
+if (maxRetry == null) {
+    maxRetry = 1
+}
+
+if (threadCount == null) {
+    threadCount = 2
+}
+
+WINDOWS = 'windows'
+MACOS = 'macos'
+API = 'api'
+
+
+pipeline {
+    agent { label agent }
+
+    tools {
+        maven 'maven'
+    }
+
+    stages {
+        stage('Precondition') {
+            steps {
+                script {
+                    currentBuild.displayName = "$rpLaunch"
+                    if (profile == null || profile.isEmpty()) {
+                        mvnParams = "mvn clean test -DsuiteXmlFile=$testSuite " +
+                                "-Drp.launch=$rpLaunch -DcaptureScreen=true -Drp.enable=true -DmaxRetry=$maxRetry -DthreadCount=$threadCount -DisAPITest=$isAPITest"
+                    } else {
+                        mvnParams = "mvn clean test -DsuiteXmlFile=$testSuite " +
+                                "-Drp.launch=$rpLaunch -DcaptureScreen=true " +
+                                "-Drp.enable=true -Dprofile=$profile -DmaxRetry=$maxRetry -DthreadCount=$threadCount -DisAPITest=$isAPITest"
+                    }
+                }
+            }
+        }
+
+        stage('Environment') {
+            steps {
+                echo 'agent: ' + agent
+                echo 'git branch: ' + git
+                echo 'test suite: ' + testSuite
+                echo 'maven params: ' + mvnParams
+            }
+        }
+
+        stage('Git') {
+            steps {
+                cleanWs()
+                git branch: "${git}",
+                        credentialsId: '<JENKINS_GIT_CREDENTIALS_ID>',
+                        url: '<YOUR_GIT_REPOSITORY_URL>'
+            }
+        }
+
+        stage('Run Tests') {
+            steps {
+                script {
+                    if (agent == WINDOWS || agent == API) {
+                        bat "$mvnParams"
+                    } else if (agent == MACOS) {
+                        sh 'killall safaridriver || true'
+                        sh 'killall Safari || true'
+                        sh 'killall firefoxdriver || true'
+                        sh 'killall Firefox || true'
+                        sh "$mvnParams"
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            script {
+                sendMessage("Success")
+            }
+        }
+        failure {
+            script {
+                sendMessage("Failure")
+            }
+        }
+        unstable {
+            script {
+                sendMessage("Failure")
+            }
+        }
+    }
+}
+
+def sendMessage(String messageType) {
+    if (profile != "staging.properties") {
+
+        if (agent == WINDOWS || agent == API) {
+            rpFile = "${env.WORKSPACE}\\${rpFile}"
+        } else if (agent == MACOS) {
+            rpFile = "${env.WORKSPACE}/${rpFile}"
+        }
+        echo 'rpFile: ' + rpFile
+        rpURL = readFile(rpFile).trim()
+
+        def color = currentBuild.result == 'SUCCESS' ? 'good' : 'warning'
+        def summary = junit testResults: '**/target/surefire-reports/TEST-*.xml'
+
+        def message = ""
+        def messageMT = ""
+
+        switch(messageType) {
+            case "Success":
+                message = "This execution passed all!\n"
+                messageMT = "This execution passed all!\n"
+                break
+            case "Failure":
+                message = "<!channel> there are failures from this execution, please take a look!!!\n"
+                messageMT = "There are failures from this execution, please take a look!!!\n"
+                break
+            default:
+                message = "Default message here"
+                messageMT = "Default message here"
+        }
+
+        def testResult = "${message} ${currentBuild.displayName}_${env.BUILD_NUMBER} (<${rpURL}|Open>):\n Result: ${currentBuild.result}\n Duration: ${currentBuild.durationString}\n Total: ${summary.totalCount}, Passed: ${summary.passCount}, Failures: ${summary.failCount}, Skipped: ${summary.skipCount}"
+        //slackSend color: "${color}", channel: '#<YOUR_NOTIFICATION_CHANNEL>', message: "${testResult}"
+
+        // Store the Teams/Slack webhook as a Jenkins secret-text credential and expose it as an env var
+        def webhookUrl = env.TEAMS_WEBHOOK_URL
+
+        //office365ConnectorSend webhookUrl: webhookUrl,
+        //                        status: status,
+        //                        message: testResult
+
+        def adaptiveCard = """
+            {
+                "type": "MessageCard",
+                "themeColor": "${currentBuild.result == 'SUCCESS' ? '00FF00' : 'FF0000'}",
+                "title": "${currentBuild.displayName}",
+                "text": "${messageMT}",
+                "sections": [
+                    {
+                        "facts": [
+                            {
+                                "name": "Build",
+                                "value": "${currentBuild.displayName}_${env.BUILD_NUMBER} [Open](${rpURL})"
+                            },
+                            {
+                                "name": "Result",
+                                "value": "${currentBuild.result}"
+                            },
+                            {
+                                "name": "Duration",
+                                "value": "${currentBuild.durationString}"
+                            },
+                            {
+                                "name": "Total",
+                                "value": "${summary.totalCount}"
+                            },
+                            {
+                                "name": "Passed",
+                                "value": "${summary.passCount}"
+                            },
+                            {
+                                "name": "Failures",
+                                "value": "${summary.failCount}"
+                            },
+                            {
+                                "name": "Skipped",
+                                "value": "${summary.skipCount}"
+                            }
+                        ]
+                    }
+                ]
+            }
+            """
+
+        def payload = [
+                text: testResult
+            ]
+        def response = httpRequest(
+                httpMode: 'POST',
+                url: webhookUrl,
+                contentType: 'APPLICATION_JSON',
+                //requestBody: groovy.json.JsonOutput.toJson(payload)
+                requestBody: adaptiveCard
+            )
+            echo "Notification sent to MS Teams with response: ${response}"
+    }
+}

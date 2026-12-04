@@ -1,0 +1,16 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd" >
+
+<!-- Sample API suite. Requires network access to API_BASE_URL. -->
+<suite name="Sample API" verbose="1">
+    <listeners>
+        <listener class-name="com.example.automation.core.testng.AnnotationTransformer"/>
+    </listeners>
+    <parameter name="profile" value="demo.properties"/>
+    <parameter name="isAPITest" value="true"/>
+    <test name="Sample API - status">
+        <classes>
+            <class name="com.example.automation.core.test.testcases.sample.api.TS_T1_SAMPLE_API_STATUS_001_VerifyBaseUrlReturnsExpectedStatus"/>
+        </classes>
+    </test>
+</suite>

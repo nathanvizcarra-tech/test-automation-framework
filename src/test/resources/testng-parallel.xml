@@ -1,0 +1,18 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd" >
+
+<!-- Example of running <test> blocks in parallel on different browsers. -->
+<suite name="Parallel example" verbose="1" parallel="tests" thread-count="2">
+    <test name="Chrome">
+        <parameter name="browserName" value="chrome (headless)"/>
+        <classes>
+            <class name="com.example.automation.core.test.testcases.sample.web.TS_T1_SAMPLE_WEB_HOME_001_VerifyHomePageIsDisplayed"/>
+        </classes>
+    </test>
+    <test name="Firefox">
+        <parameter name="browserName" value="firefox (headless)"/>
+        <classes>
+            <class name="com.example.automation.core.test.testcases.sample.web.TS_T1_SAMPLE_WEB_HOME_001_VerifyHomePageIsDisplayed"/>
+        </classes>
+    </test>
+</suite>

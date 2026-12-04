@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly run against the public demo sites to catch drift
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Unit tests
+            suite: src/test/resources/testsuites/unit/unit-tests.xml
+            args: ""
+          - name: API tests
+            suite: src/test/resources/testsuites/demo/demo-api.xml
+            args: ""
+          - name: Web tests (headless Chrome)
+            suite: src/test/resources/testsuites/demo/demo-web.xml
+            args: '"-DbrowserName=chrome (headless)"'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Run ${{ matrix.name }}
+        run: mvn -B -ntp test -DsuiteXmlFile=${{ matrix.suite }} -Drp.enable=false ${{ matrix.args }}
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-results
+          path: |
+            target/surefire-reports/
+            Screenshot/
+          if-no-files-found: ignore

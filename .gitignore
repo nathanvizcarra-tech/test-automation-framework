@@ -1,0 +1,44 @@
+# Eclipse
+
+.classpath
+.project
+.settings
+
+# IntelliJ
+
+.idea
+**/*.iml
+
+# VSCode
+
+.vscode
+
+# Maven
+
+target
+test-output
+
+# TestNG Reports
+**/testng-results.xml
+
+
+# Screenshot comparision
+
+Screenshot
+node_modules
+package.json
+package-lock.json
+.DS_Store
+src/test/resources/app/*.apk
+src/test/resources/app/*.ipa
+
+# Download Files
+src/test/resources/download
+
+
+# Local secrets - never commit
+.env
+**/google-sheet-credentials.json
+src/test/resources/kobiton/Credential.json
+report.txt
+appium.log

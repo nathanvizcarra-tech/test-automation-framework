@@ -1,0 +1,12 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd" >
+
+<!-- Offline unit tests for the framework helpers: no browser, device or network needed. -->
+<suite name="Framework unit tests" verbose="1">
+    <test name="Helpers">
+        <classes>
+            <class name="com.example.automation.core.test.testcases.unit.StringUtilsTest"/>
+            <class name="com.example.automation.core.test.testcases.unit.NumberUtilsTest"/>
+        </classes>
+    </test>
+</suite>

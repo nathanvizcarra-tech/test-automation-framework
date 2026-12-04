@@ -1,0 +1,187 @@
+agent = params.AGENT
+git = params.GIT_BRANCH
+launch = params.RP_LAUNCH
+browserName = params.BROWSER_NAME
+testSuite = params.TEST_SUITE
+profile = params.PROFILE
+suiteVariant = params.SUITE_VARIANT
+language = params.LANGUAGE
+rpLaunch = launch + '_' + browserName
+rpURL = ''
+rpFile = 'report.txt'
+maxRetry = params.RETRY
+threadCount = params.THREAD_COUNT
+
+// Optional: pick a suite variant file named <TEST_SUITE><RP_LAUNCH>_<SUITE_VARIANT>_<LANGUAGE>.xml
+if (suiteVariant != null && !suiteVariant.isEmpty()) {
+    testSuite = testSuite + launch + '_' + suiteVariant + '_' + language + ".xml"
+    rpLaunch = launch + '_' + suiteVariant + '_' + language + '_' + browserName;
+}
+
+if (maxRetry == null) {
+    maxRetry = 0
+}
+
+if (threadCount == null) {
+    threadCount = 1
+}
+
+WINDOWS = 'windows'
+MACOS = 'macos'
+API = 'api'
+
+CHROME = '\"chrome (headless)\"'
+FIREFOX = '\"firefox (headless)\"'
+SAFARI = 'safari'
+
+if (FIREFOX.contains(browserName)) {
+    browserName = FIREFOX
+} else if (SAFARI.contains(browserName)) {
+    browserName = SAFARI
+    //Safari only can run with 1 thread
+    threadCount = 1
+} else {
+    browserName = CHROME
+}
+
+pipeline {
+    agent { label agent }
+
+    tools {
+        maven 'maven'
+    }
+
+    stages {
+        stage('Precondition') {
+            steps {
+                script {
+                    currentBuild.displayName = "$rpLaunch"
+                    if (profile == null || profile.isEmpty()) {
+                        mvnParams = "mvn clean test -DsuiteXmlFile=$testSuite " +
+                                "-Drp.launch=$rpLaunch -DbrowserName=$browserName -DcaptureScreen=true -Drp.enable=true -DmaxRetry=$maxRetry -DthreadCount=$threadCount"
+                    } else {
+                        mvnParams = "mvn clean test -DsuiteXmlFile=$testSuite " +
+                                "-Drp.launch=$rpLaunch -DbrowserName=$browserName -DcaptureScreen=true " +
+                                "-Drp.enable=true -Dprofile=$profile -DmaxRetry=$maxRetry -DthreadCount=$threadCount"
+                    }
+                }
+            }
+        }
+
+        stage('Environment') {
+            steps {
+                echo 'agent: ' + agent
+                echo 'browser: ' + browserName
+                echo 'git branch: ' + git
+                echo 'test suite: ' + testSuite
+                echo 'maven params: ' + mvnParams
+            }
+        }
+
+        stage('Git') {
+            steps {
+                cleanWs()
+                git branch: "${git}",
+                        credentialsId: '<JENKINS_GIT_CREDENTIALS_ID>',
+                        url: '<YOUR_GIT_REPOSITORY_URL>'
+            }
+        }
+
+        stage('Run Tests') {
+            steps {
+                script {
+                    if (agent == WINDOWS || agent == 'API') {
+                        bat "$mvnParams"
+                    } else if (agent == MACOS) {
+                        sh 'killall safaridriver || true'
+                        sh 'killall Safari || true'
+                        sh 'killall firefoxdriver || true'
+                        sh 'killall Firefox || true'
+                        sh "$mvnParams"
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (agent == WINDOWS || agent == 'API') {
+                    rpFile = "${env.WORKSPACE}\\${rpFile}"
+                } else if (agent == MACOS) {
+                    rpFile = "${env.WORKSPACE}/${rpFile}"
+                }
+                rpURL = readFile(rpFile).trim()
+
+                def color = currentBuild.result == 'SUCCESS' ? 'good' : 'warning'
+                def summary = junit testResults: '**/target/surefire-reports/TEST-*.xml'
+                def testResult = "${currentBuild.displayName}_${env.BUILD_NUMBER} (<${rpURL}|Open>):\n Result: ${currentBuild.result}\n Duration: ${currentBuild.durationString}\n Total: ${summary.totalCount}, Passed: ${summary.passCount}, Failures: ${summary.failCount}, Skipped: ${summary.skipCount}"
+                //slackSend color: "${color}", channel: '#<YOUR_NOTIFICATION_CHANNEL>', message: "${testResult}"
+
+                sendMessageToMSTeam(rpURL)
+            }
+        }
+    }
+}
+
+def sendMessageToMSTeam(String rpURL) {
+    if (profile != "staging.properties") {
+
+        def summary = junit testResults: '**/target/surefire-reports/TEST-*.xml'
+
+        // Store the Teams/Slack webhook as a Jenkins secret-text credential and expose it as an env var
+        def webhookUrl = env.TEAMS_WEBHOOK_URL
+
+        def adaptiveCard = """
+            {
+                "type": "MessageCard",
+                "themeColor": "${currentBuild.result == 'SUCCESS' ? '00FF00' : 'FF0000'}",
+                "title": "${currentBuild.displayName}",
+                "text": "${currentBuild.result == 'SUCCESS' ? 'This execution passed all!' : 'There are failures from this execution, please take a look!!!'}",
+                "sections": [
+                    {
+                        "facts": [
+                            {
+                                "name": "Build",
+                                "value": "${currentBuild.displayName}_${env.BUILD_NUMBER} [Open](${rpURL})"
+                            },
+                            {
+                                "name": "Result",
+                                "value": "${currentBuild.result}"
+                            },
+                            {
+                                "name": "Duration",
+                                "value": "${currentBuild.durationString}"
+                            },
+                            {
+                                "name": "Total",
+                                "value": "${summary.totalCount}"
+                            },
+                            {
+                                "name": "Passed",
+                                "value": "${summary.passCount}"
+                            },
+                            {
+                                "name": "Failures",
+                                "value": "${summary.failCount}"
+                            },
+                            {
+                                "name": "Skipped",
+                                "value": "${summary.skipCount}"
+                            }
+                        ]
+                    }
+                ]
+            }
+            """
+
+        def response = httpRequest(
+                httpMode: 'POST',
+                url: webhookUrl,
+                contentType: 'APPLICATION_JSON',
+                requestBody: adaptiveCard
+            )
+            echo "Notification sent to MS Teams with response: ${response}"
+    }
+}
